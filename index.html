@@ -91,8 +91,8 @@ label.check input{width:22px;min-height:22px;height:22px;margin:0;accent-color:v
 .light{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;z-index:20;place-items:center}
 .light.on{display:grid}.light img{max-width:100vw;max-height:100vh;object-fit:contain}
 .light button{position:absolute;top:calc(12px + env(safe-area-inset-top));right:12px;background:#000;color:#fff}
-.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30;display:none;max-width:90vw;align-items:center;gap:12px}
-.toast button{min-height:36px;background:var(--tag);color:var(--tagInk);border:0;font-weight:600}
+.toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));width:max-content;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30;display:none;max-width:90vw;align-items:center;gap:12px}
+.toast button{min-height:36px;flex-shrink:0;white-space:nowrap;background:var(--tag);color:var(--tagInk);border:0;font-weight:600}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:15px}th,td{border-bottom:1px solid var(--line);padding:8px;text-align:left;vertical-align:top}
 th{font-size:13px;color:var(--mute);width:130px}td img{width:150px;aspect-ratio:4/3;object-fit:cover;border-radius:6px}

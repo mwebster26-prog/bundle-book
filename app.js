@@ -164,7 +164,7 @@ function render() {
     ${sizeLine(b) ? `<div class="meta">${sizeLine(b)}</div>` : ''}
     ${priceLine(b, c) ? `<div class="meta">${priceLine(b, c)}</div>` : ''}
     <div class="nums"><span><b>${fmt(c.sqft)}</b> sq ft${c.m2 && (b.dim === 'cm' || b.pmode === 'm2') ? ` <span class="meta">(${c.m2.toFixed(1)} m²)</span>` : ''}</span><span><b>${usd2(c.psf)}</b>/sq ft</span><span><b>${usd(c.total)}</b></span></div>
-    <div style="display:flex;justify-content:space-between;gap:8px"><span class="stars" aria-label="Quality ${b.quality || 0} of 5">${stars(b.quality)}</span><span class="meta">${n} photo${n === 1 ? '' : 's'}${(b.defects || []).length ? ' · ' + b.defects.length + ' flags' : ''}${driveNote(b, qp)}</span></div></div></article>`;
+    <div style="display:flex;justify-content:space-between;gap:8px"><span class="stars" aria-label="Quality ${b.quality || 0} of 5">${stars(b.quality)}</span><span class="meta">${n} photo${n === 1 ? '' : 's'}${(b.defects || []).length ? ' · ' + b.defects.length + ' flag' + (b.defects.length === 1 ? '' : 's') : ''}${driveNote(b, qp)}</span></div></div></article>`;
   }).join('');
   hydrate($('grid'));
   const e = $('empty'); e.style.display = v.length ? 'none' : 'block';
