@@ -49,12 +49,14 @@ async function phUrl(id) {
   const p = (async () => {
     let r = await DB.get('photos', id).catch(() => null);
     if (!r?.blob && isSales()) {
-      if (!meta.mode.photos?.[id] || !navigator.onLine) return '';
-      try { r = { id, blob: await salesPhoto(id), created: Date.now() }; await DB.put('photos', r); } catch { return ''; }
+      if (!meta.mode.photos?.[id]) return phMiss(id, 'Not in Drive yet');
+      if (!navigator.onLine) return '';
+      try { r = { id, blob: await salesPhoto(id), created: Date.now() }; await DB.put('photos', r); } catch (e) { return phMiss(id, 'Didn’t load: ' + (e.code === 'offline' ? salesFail(e) : e.message)); }
     } else if (!r?.blob && isViewer()) {
       const did = meta.mode.photos?.[id];
-      if (!did || !Drive.token() || !navigator.onLine) return '';
-      try { r = { id, blob: await Drive.download(did), created: Date.now() }; await DB.put('photos', r); } catch { return ''; }
+      if (!did) return phMiss(id, 'Not in Drive yet');
+      if (!Drive.token() || !navigator.onLine) return '';
+      try { r = { id, blob: await Drive.download(did), created: Date.now() }; await DB.put('photos', r); } catch (e) { return phMiss(id, 'Didn’t load: ' + (e.message || e)); }
     }
     if (!r?.blob) return '';
     const u = URL.createObjectURL(r.blob); urls.set(id, u); return u;
@@ -63,7 +65,17 @@ async function phUrl(id) {
   try { return await p; } finally { phLoads.delete(id); }
 }
 const imgTag = (id, extra = '') => `<img data-ph="${esc(id)}"${urls.has(id) ? ` src="${urls.get(id)}"` : ''} ${extra}>`;
-function hydrate(root) { root.querySelectorAll('img[data-ph]:not([src])').forEach(async im => { const u = await phUrl(im.dataset.ph); if (u) im.src = u; }); }
+// Why a view-only phone couldn't show a photo, so it says so instead of leaving a blank space.
+const phWhy = new Map();
+function phMiss(id, why) { phWhy.set(id, why); console.warn('Photo', id, why); return ''; }
+function hydrate(root) {
+  root.querySelectorAll('img[data-ph]:not([src])').forEach(async im => {
+    const id = im.dataset.ph, u = await phUrl(id);
+    if (u) { im.src = u; phWhy.delete(id); return; }
+    const why = phWhy.get(id);
+    if (why && im.isConnected) { const d = document.createElement('span'); d.className = 'phmiss'; d.textContent = 'Photo ' + why.charAt(0).toLowerCase() + why.slice(1); im.replaceWith(d); }
+  });
+}
 async function bigPhoto(id) { const u = await phUrl(id); if (u) { $('lbImg').src = u; $('lb').classList.add('on'); } }
 
 /* ---------- numbers ---------- */
