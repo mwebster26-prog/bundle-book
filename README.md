@@ -136,7 +136,7 @@ One phone owns the notebook and makes all the changes. Other people can view it,
 
 ## Sales view (passcode, no Google account)
 
-A sales team can view the bundles you plan to buy without any Google account. They see only bundles marked **Shortlist**, **Buy** or **Purchased**, with photos, material, finish, thickness, slab size and count, notes, decision and trip name. Prices, currency, supplier, yard, bundle and block numbers, quality and defects are never sent to their phones.
+A sales team can view the bundles you plan to buy without any Google account. They see only bundles marked **Shortlist**, **Buy** or **Purchased**, with photos, material, finish, thickness, slab size and count, notes, decision and trip name. Every trip is listed by name, even one with nothing marked yet. Prices, currency, supplier, yard, bundle and block numbers, quality and defects are never sent to their phones.
 
 **How it works:** a small Google Apps Script (`sales-view.gs`) runs as you. It reads `Block & Bundle data.json` from your Drive, removes everything sales shouldn't see, and answers only requests that include the passcode. Your Drive folder stays private.
 

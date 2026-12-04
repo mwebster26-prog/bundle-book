@@ -10,6 +10,7 @@
  * Sales phones get ONLY:
  *   - bundles marked Shortlist, Buy or Purchased
  *   - photos, material, finish, thickness, slab size and count, notes, decision, trip name
+ *   - the name of every trip, including trips with nothing marked yet
  * Prices, currency, supplier, yard, bundle/block numbers, quality and defects never leave Drive.
  *
  * The passcode is a Script Property named PASSCODE (Project Settings › Script Properties).
@@ -82,9 +83,8 @@ function salesData(cache) {
     BUNDLE_FIELDS.forEach(k => { if (b[k] !== undefined) o[k] = b[k]; });
     return o;
   });
-  const used = {};
-  bundles.forEach(b => { used[b.tripId || ''] = true; });
-  const trips = (all.trips || []).filter(t => used[t.id]).map(t => ({ id: t.id, name: t.name, created: t.created }));
+  // Every trip is listed, even one with nothing marked yet (name and date only, no currency or rate).
+  const trips = (all.trips || []).map(t => ({ id: t.id, name: t.name, created: t.created }));
   const photos = {};
   bundles.forEach(b => (b.photos || []).forEach(id => { if (all.photos && all.photos[id]) photos[id] = all.photos[id]; }));
 
