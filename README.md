@@ -1,3 +1,7 @@
+Anyone with the passcode can view the whole notebook without a Google account, view only: every bundle and trip, prices in USD, supplier, yard, bundle and block numbers, quality, defects, notes and photos. It's the same as a Google viewer sees, minus the links to your Drive folder and sheets. Share the passcode only with people you'd show your prices to.
+
+To go back to a limited sales view, set `FULL_VIEW = false` near the top of `sales-view.gs` and deploy a new version. Passcode phones then see only bundles marked **Shortlist**, **Buy** or **Purchased**, with photos, material, finish, thickness, slab size and count, notes, decision and trip name, and every trip listed by name. Prices, currency, supplier, yard, bundle and block numbers, quality and defects are then never sent to their phones. Phones switch layout by themselves the next time they update.
+
 # Block & Bundle
 
 An installable, offline-first notebook for buying stone. Log bundles, photos, sizes, prices and decisions at the yard. It all saves on the phone first. When there's a connection, photos and one Google Sheet per trip sync to your Google Drive:
@@ -138,7 +142,7 @@ One phone owns the notebook and makes all the changes. Other people can view it,
 
 A sales team can view the bundles you plan to buy without any Google account. They see only bundles marked **Shortlist**, **Buy** or **Purchased**, with photos, material, finish, thickness, slab size and count, notes, decision and trip name. Every trip is listed by name, even one with nothing marked yet. Prices, currency, supplier, yard, bundle and block numbers, quality and defects are never sent to their phones.
 
-**How it works:** a small Google Apps Script (`sales-view.gs`) runs as you. It reads `Block & Bundle data.json` from your Drive, removes everything sales shouldn't see, and answers only requests that include the passcode. Your Drive folder stays private.
+**How it works:** a small Google Apps Script (`sales-view.gs`) runs as you. It reads `Block & Bundle data.json` from your Drive, (with `FULL_VIEW = false`) removes what sales shouldn't see, and answers only requests that include the passcode. Your Drive folder stays private.
 
 **Setup (owner, once):**
 1. Go to [script.google.com](https://script.google.com), signed in as the account your phone syncs with, and click **New project**. Name it *Block & Bundle sales view*.

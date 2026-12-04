@@ -7,17 +7,22 @@
  * It runs as you, reads "Block & Bundle data.json" from your Drive, and answers only
  * requests that carry the passcode. Your Drive folder stays private.
  *
- * Sales phones get ONLY:
+ * With FULL_VIEW = true (below), passcode phones see the whole notebook, view only: every bundle
+ * and trip, prices in USD, supplier, yard, bundle/block numbers, quality, defects, notes and photos.
+ * Anyone with the passcode sees all of that, so share it only with people you'd show your prices to.
+ *
+ * With FULL_VIEW = false they get ONLY:
  *   - bundles marked Shortlist, Buy or Purchased
  *   - photos, material, finish, thickness, slab size and count, notes, decision, trip name
  *   - the name of every trip, including trips with nothing marked yet
- * Prices, currency, supplier, yard, bundle/block numbers, quality and defects never leave Drive.
+ * and prices, currency, supplier, yard, bundle/block numbers, quality and defects never leave Drive.
  *
  * The passcode is a Script Property named PASSCODE (Project Settings › Script Properties).
  * Change it there at any time; phones with the old one stop updating straight away.
  */
 
 const DATA_NAME = 'Block & Bundle data.json';
+const FULL_VIEW = true;        // false: the limited sales view described above
 const SHOW = ['shortlist', 'buy', 'purchased'];
 const BUNDLE_FIELDS = ['id', 'tripId', 'material', 'finish', 'thick', 'len', 'wid', 'dim', 'slabs', 'notes', 'photos', 'status', 'updated'];
 const MAX_FAILS = 30;          // wrong passcodes allowed per 15 minutes, across all phones
@@ -77,6 +82,14 @@ function salesData(cache) {
   }
   if (!newest) return null;
   const all = JSON.parse(newest.getBlob().getDataAsString());
+
+  if (FULL_VIEW) {
+    // Everything Google viewers get, except Drive folder and sheet links (passcode phones can't open them).
+    const full = { app: 'Block & Bundle', sales: true, full: true, updated: all.updated || newest.getLastUpdated().getTime(),
+                   trips: all.trips || [], bundles: all.bundles || [], photos: all.photos || {}, fx: all.fx || null };
+    try { cache.put('data', JSON.stringify(full), 60); } catch (err) {}   // over 100 KB: just skip the cache
+    return full;
+  }
 
   const bundles = (all.bundles || []).filter(b => SHOW.indexOf(b.status) >= 0).map(b => {
     const o = {};

@@ -19,7 +19,8 @@ const meta = { sync: { id: 'sync' }, sheets: { id: 'sheets', byDay: {} }, mode: 
 let syncing = false, syncProg = '', lastErr = '';
 // View-only phones read someone else's shared notebook and never change it.
 // meta.mode = {role:'viewer', owner, pulled, modified, photos:{photoId: driveFileId}, sheets, today, root, missing}
-const isSales = () => meta.mode.role === 'sales';                       // passcode view: no Google account, no prices
+const isSales = () => meta.mode.role === 'sales';                       // passcode view: no Google account
+const salesLite = () => isSales() && !meta.mode.full;                   // older limited passcode view: no prices
 const isViewer = () => meta.mode.role === 'viewer' || isSales();         // any read-only phone
 const urls = new Map();             // photoId -> object URL
 
@@ -156,12 +157,12 @@ function driveNote(b, qp) {
 }
 
 function render() {
-  const all = [{ id: '*', name: 'All' }, ...(isSales() && !bundles.some(b => !b.tripId) ? [] : [DAILY]), ...trips];
+  const all = [{ id: '*', name: 'All' }, ...(salesLite() && !bundles.some(b => !b.tripId) ? [] : [DAILY]), ...trips];
   $('trips').innerHTML = all.map(t => `<button class="chip" data-trip="${esc(t.id)}" aria-pressed="${cur === t.id}">${esc(t.name)}</button>`).join('');
   const v = visible(), qp = queuedPhotos();
   const pick = v.filter(b => b.status === 'buy' || b.status === 'shortlist');
   const buy = v.filter(b => b.status === 'buy').map(calc);
-  if (isSales()) return renderSales(v);
+  if (salesLite()) return renderSales(v);
   $('stats').innerHTML = `<div><b>${v.length}</b><span>bundles shown</span></div><div><b>${pick.length}</b><span>shortlist + buy</span></div>
     <div><b>${fmt(buy.reduce((a, c) => a + c.sqft, 0))}</b><span>sq ft marked buy</span></div><div><b>${usd(buy.reduce((a, c) => a + c.total, 0))}</b><span>USD marked buy</span></div>`;
   $('grid').innerHTML = v.map(b => {
@@ -309,7 +310,7 @@ async function addPhotos(files) {
 
 /* ---------- trips ---------- */
 function tpRender() {
-  if (isSales()) { $('tpList').innerHTML = trips.map(t => `<div style="border-bottom:1px solid var(--line);padding:10px 0"><b>${esc(t.name)}</b> <span class="note">· ${bundles.filter(b => b.tripId === t.id).length} bundles</span></div>`).join('') || '<p class="note">No trips yet.</p>'; return; }
+  if (salesLite()) { $('tpList').innerHTML = trips.map(t => `<div style="border-bottom:1px solid var(--line);padding:10px 0"><b>${esc(t.name)}</b> <span class="note">· ${bundles.filter(b => b.tripId === t.id).length} bundles</span></div>`).join('') || '<p class="note">No trips yet.</p>'; return; }
   $('tpList').innerHTML = trips.length ? trips.map(t => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:10px 0">
    <div><b>${esc(t.name)}</b><div class="note">${esc(t.cur)}${t.cur === 'USD' ? '' : ` · 1 ${esc(t.cur)} = $${esc(fmtRate(t.rate) || '?')} · ${autoRate(t) ? 'auto-updated' + (meta.fx ? ' ' + esc(fxWhen()) : '') : 'fixed rate'}`} · ${esc(t.dim)} · ${esc(PM[t.pmode] || '')}</div></div>
    <button data-et="${esc(t.id)}">Edit</button></div>`).join('') : '<p class="note">No trips yet. "Day-to-day" (USD, inches, per sq ft) is always there.</p>';
@@ -350,7 +351,7 @@ async function saveTrip() {
 function compare() {
   const list = bundles.filter(b => cmp.has(b.id)), cs = list.map(calc);
   const row = (l, f) => `<tr><th>${l}</th>${list.map((b, i) => `<td>${f(b, cs[i])}</td>`).join('')}</tr>`;
-  if (isSales()) {
+  if (salesLite()) {
     $('cpBody').innerHTML = `<table><tbody>${row('Photo', b => b.photos?.[0] ? imgTag(b.photos[0], `alt="" data-big="${esc(b.photos[0])}"`) : '—')}
      ${row('Material', b => `<b>${esc(b.material)}</b>`)}${row('Finish', b => esc([b.thick, b.finish].filter(Boolean).join(' · ')) || '—')}
      ${row('Slabs × size', b => `${esc(b.slabs || '?')} slabs<br>${sizeLine(b) || '—'}`)}${row('Sq ft', (b, c) => fmt(c.sqft))}
@@ -521,6 +522,10 @@ async function applyNotebook(data) {
   for (const t of data.trips || []) await DB.put('trips', t);
   bundles = data.bundles || []; trips = (data.trips || []).sort(byCreated);
   Object.assign(meta.mode, { photos: data.photos || {}, updated: data.updated });
+  if (data.sales) {   // passcode phones: the script says whether this is the full notebook, with the owner's rates
+    meta.mode.full = !!data.full;
+    if (data.fx) { meta.fx = { id: 'fx', ...data.fx, at: Date.now() }; await DB.put('meta', meta.fx); }
+  }
   const keep = new Set(bundles.flatMap(b => b.photos || []));
   for (const k of await DB.keys('photos')) if (!keep.has(k)) { await DB.del('photos', k); const u = urls.get(k); if (u) { URL.revokeObjectURL(u); urls.delete(k); } }
   for (const id of [...cmp]) if (!bundles.some(b => b.id === id)) cmp.delete(id);
@@ -570,9 +575,11 @@ async function pullSales() {
   try {
     const data = await salesCall({ a: 'data' });
     m.badCode = false;
-    if (data.updated !== m.updated || !bundles.length) await applyNotebook(data);
+    const wasFull = !!m.full;
+    if (data.updated !== m.updated || !bundles.length || !!data.full !== wasFull) await applyNotebook(data);
     m.pulled = Date.now();
     await DB.put('meta', m);
+    if (!!m.full !== wasFull) return location.reload();   // switch between the limited and full layouts
   } catch (e) {
     if (e.code === 'code') { m.badCode = true; await DB.put('meta', m); }
     lastErr = salesOffline(e) ? '' : salesFail(e);
@@ -695,7 +702,7 @@ function setSync() {
     if (pulling) { s = 'Getting the latest…'; dot = 'wait'; }
     else if (m.badCode) { s = 'The passcode has changed. Tap Passcode to enter the new one.' + (bundles.length ? ' Showing the last copy.' : ''); lbl = 'Passcode'; dot = 'bad'; }
     else if (!navigator.onLine) { s = `Offline. Showing the last copy${when}.`; dot = 'wait'; }
-    else { s = `Bundles planned for purchase${when}.` + (lastErr ? ' Last try failed: ' + lastErr : ''); dot = lastErr ? 'bad' : 'ok'; }
+    else { s = (m.full ? `View only: shared notebook${when}.` : `Bundles planned for purchase${when}.`) + (lastErr ? ' Last try failed: ' + lastErr : ''); dot = lastErr ? 'bad' : 'ok'; }
     $('status').textContent = s; $('driveLbl').textContent = lbl; $('driveDot').className = 'dot ' + dot;
     if ($('dv').classList.contains('on')) dvRender();
     return;
@@ -775,7 +782,7 @@ function dvRenderSales() {
    </div>
    ${m.badCode ? `<h3 style="margin-top:16px">New passcode</h3><div style="display:flex;gap:8px"><input id="dvCode" type="password" autocomplete="off" placeholder="Passcode" style="flex:1"><button class="pri" id="dvCodeGo">Use it</button></div>` : ''}
    <dl class="kv">
-     <dt>Showing</dt><dd>Shortlist, Buy and Purchased bundles</dd>
+     <dt>Showing</dt><dd>${m.full ? 'Every bundle and trip' : 'Shortlist, Buy and Purchased bundles'}</dd>
      <dt>Last updated</dt><dd>${m.updated ? esc(new Date(m.updated).toLocaleString()) : '—'}</dd>
      <dt>On this phone</dt><dd>${bundles.length} bundles, saved for offline viewing</dd>
    </dl>
@@ -831,7 +838,7 @@ async function dvRender() {
    </ol>
    <p class="note">They see your bundles and photos, view only, updated each time your phone syncs.</p>
    ${bundles.length ? '' : `<button id="dvView" style="margin-top:8px">View a shared notebook</button>
-   ${salesUrl() ? `<h3 style="margin-top:16px">Have a passcode?</h3><p class="note">Sales view: no Google account needed.</p>
+   ${salesUrl() ? `<h3 style="margin-top:16px">Have a passcode?</h3><p class="note">View the notebook with a passcode: no Google account needed.</p>
    <div style="display:flex;gap:8px"><input id="dvCode" type="password" autocomplete="off" placeholder="Passcode" style="flex:1"><button class="pri" id="dvCodeGo">View</button></div>` : ''}`}`;
   const cg = $('dvCodeGo'); if (cg) cg.onclick = () => becomeSales($('dvCode').value);
   const vw = $('dvView'); if (vw) vw.onclick = () => conf ? becomeViewer() : toast('Google sign-in isn’t set up in this copy of the app.');
@@ -957,8 +964,8 @@ if ('serviceWorker' in navigator) {
     for (const m of all) { if (m.id.startsWith('b:')) syncMeta.set(m.id.slice(2), m); else meta[m.id] = m; }
     meta.sheets.byDay ||= {}; meta.sheets.trips ||= {};
     document.body.classList.toggle('viewer', isViewer());
-    document.body.classList.toggle('sales', isSales());
-    if (isSales()) {
+    document.body.classList.toggle('sales', salesLite());
+    if (salesLite()) {
       for (const o of [...$('sort').options]) if (o.value === 'cheap' || o.value === 'total' || o.value === 'quality') o.remove();
       for (const o of [...$('fStatus').options]) if (o.value && !['shortlist', 'buy', 'purchased'].includes(o.value)) o.remove();
       $('q').placeholder = 'Search material, notes';
