@@ -403,6 +403,17 @@ const enqueueData = () => putJob({ id: 'data', kind: 'data', at: Date.now(), tri
 // Any change to bundles or trips also refreshes the shared data file that view-only phones read.
 const enqueueSnapshot = async () => { await putJob({ id: 'snapshot', kind: 'snapshot', at: Date.now(), tries: 0 }); await enqueueData(); };
 async function dropJob(id) { await DB.del('queue', id); queue = queue.filter(j => j.id !== id); }
+// "Sync now": a full refresh even when nothing is waiting. Uploads any photo that never reached Drive,
+// retries failed jobs, and rewrites every trip sheet, today's copy and the shared data file.
+async function syncAll() {
+  if (syncing) return;
+  for (const b of bundles) await enqueuePhotos(b);
+  for (const j of queue) if (j.tries) { j.tries = 0; j.err = ''; await DB.put('queue', j); }
+  const tids = [...trips.map(t => t.id), ...(bundles.some(b => !b.tripId) || meta.sheets.trips.daily ? [''] : [])];
+  for (const tid of tids) await enqueueTripSheet(tid);
+  await enqueueSnapshot();
+  return runSync();
+}
 async function dropPhoto(p) {
   await DB.del('photos', p).catch(() => {}); await dropJob('p:' + p);
   const u = urls.get(p); if (u) { URL.revokeObjectURL(u); urls.delete(p); }
@@ -842,7 +853,7 @@ async function dvRender() {
    <div style="display:flex;gap:8px"><input id="dvCode" type="password" autocomplete="off" placeholder="Passcode" style="flex:1"><button class="pri" id="dvCodeGo">View</button></div>` : ''}`}`;
   const cg = $('dvCodeGo'); if (cg) cg.onclick = () => becomeSales($('dvCode').value);
   const vw = $('dvView'); if (vw) vw.onclick = () => conf ? becomeViewer() : toast('Google sign-in isn’t set up in this copy of the app.');
-  const go = $('dvGo'); if (go) go.onclick = () => tok ? runSync() : Drive.connect();
+  const go = $('dvGo'); if (go) go.onclick = () => tok ? syncAll() : Drive.connect();
   $('dvBody').querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Sheet link copied'); } catch { toast('Copy was blocked by the browser.'); } });
   const out = $('dvOut'); if (out) out.onclick = () => { Drive.disconnect(); setSync(); toast('Disconnected from Google Drive'); };
 }
