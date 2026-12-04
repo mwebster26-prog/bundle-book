@@ -134,6 +134,30 @@ One phone owns the notebook and makes all the changes. Other people can view it,
 - Google sign-in lasts about an hour, so after that the viewer taps **Connect Google** to refresh it.
 - **Drive › Stop viewing** removes the copy from that phone and turns it back into a normal notebook.
 
+## Sales view (passcode, no Google account)
+
+A sales team can view the bundles you plan to buy without any Google account. They see only bundles marked **Shortlist**, **Buy** or **Purchased**, with photos, material, finish, thickness, slab size and count, notes, decision and trip name. Prices, currency, supplier, yard, bundle and block numbers, quality and defects are never sent to their phones.
+
+**How it works:** a small Google Apps Script (`sales-view.gs`) runs as you. It reads `Block & Bundle data.json` from your Drive, removes everything sales shouldn't see, and answers only requests that include the passcode. Your Drive folder stays private.
+
+**Setup (owner, once):**
+1. Go to [script.google.com](https://script.google.com), signed in as the account your phone syncs with, and click **New project**. Name it *Block & Bundle sales view*.
+2. Delete the sample code, paste in all of `sales-view.gs`, and click **Save**.
+3. **Project Settings** (gear icon) › **Script Properties** › **Add script property**: property `PASSCODE`, value your passcode. Use at least 8 characters. Click **Save script properties**.
+4. **Deploy › New deployment.** Choose the type **Web app**, then:
+   - **Execute as:** Me
+   - **Who has access:** Anyone
+5. Click **Deploy** and allow access. Google warns that the app isn't verified because it's your own script: click **Advanced**, then **Go to Block & Bundle sales view**.
+6. Copy the **Web app URL**, ending in `/exec`, and put it in `config.js` as `salesUrl`. Then bump `VERSION` in `sw.js` and push.
+
+**Setup (each sales phone):** open the app's address and add it to the home screen. Then tap **Drive**, enter the passcode under **Have a passcode?**, and tap **View**.
+
+**Day to day:**
+- Sales phones fetch the latest whenever they open online, and every few minutes while open. They keep a copy with photos for offline viewing.
+- **To cut off access,** change `PASSCODE` in Script Properties. It takes effect straight away, with no redeploy. Phones with the old passcode stop updating, and show the copy they already have until someone enters the new one.
+- After 30 wrong passcodes in 15 minutes, the script refuses all requests for 15 minutes.
+- If you edit `sales-view.gs` later, use **Deploy › Manage deployments › Edit › Version: New version**, so the URL stays the same.
+
 ## Deploying changes
 
 The app is served cache-first. After changing any file, bump `VERSION` in `sw.js` (`bb-v1` → `bb-v2`) before pushing. The next time the app opens online it fetches the new version and shows a **Reload** prompt.

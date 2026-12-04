@@ -19,7 +19,8 @@ const meta = { sync: { id: 'sync' }, sheets: { id: 'sheets', byDay: {} }, mode: 
 let syncing = false, syncProg = '', lastErr = '';
 // View-only phones read someone else's shared notebook and never change it.
 // meta.mode = {role:'viewer', owner, pulled, modified, photos:{photoId: driveFileId}, sheets, today, root, missing}
-const isViewer = () => meta.mode.role === 'viewer';
+const isSales = () => meta.mode.role === 'sales';                       // passcode view: no Google account, no prices
+const isViewer = () => meta.mode.role === 'viewer' || isSales();         // any read-only phone
 const urls = new Map();             // photoId -> object URL
 
 const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -47,7 +48,10 @@ async function phUrl(id) {
   if (phLoads.has(id)) return phLoads.get(id);
   const p = (async () => {
     let r = await DB.get('photos', id).catch(() => null);
-    if (!r?.blob && isViewer()) {
+    if (!r?.blob && isSales()) {
+      if (!meta.mode.photos?.[id] || !navigator.onLine) return '';
+      try { r = { id, blob: await salesPhoto(id), created: Date.now() }; await DB.put('photos', r); } catch { return ''; }
+    } else if (!r?.blob && isViewer()) {
       const did = meta.mode.photos?.[id];
       if (!did || !Drive.token() || !navigator.onLine) return '';
       try { r = { id, blob: await Drive.download(did), created: Date.now() }; await DB.put('photos', r); } catch { return ''; }
@@ -140,11 +144,12 @@ function driveNote(b, qp) {
 }
 
 function render() {
-  const all = [{ id: '*', name: 'All' }, DAILY, ...trips];
+  const all = [{ id: '*', name: 'All' }, ...(isSales() && !bundles.some(b => !b.tripId) ? [] : [DAILY]), ...trips];
   $('trips').innerHTML = all.map(t => `<button class="chip" data-trip="${esc(t.id)}" aria-pressed="${cur === t.id}">${esc(t.name)}</button>`).join('');
   const v = visible(), qp = queuedPhotos();
   const pick = v.filter(b => b.status === 'buy' || b.status === 'shortlist');
   const buy = v.filter(b => b.status === 'buy').map(calc);
+  if (isSales()) return renderSales(v);
   $('stats').innerHTML = `<div><b>${v.length}</b><span>bundles shown</span></div><div><b>${pick.length}</b><span>shortlist + buy</span></div>
     <div><b>${fmt(buy.reduce((a, c) => a + c.sqft, 0))}</b><span>sq ft marked buy</span></div><div><b>${usd(buy.reduce((a, c) => a + c.total, 0))}</b><span>USD marked buy</span></div>`;
   $('grid').innerHTML = v.map(b => {
@@ -292,6 +297,7 @@ async function addPhotos(files) {
 
 /* ---------- trips ---------- */
 function tpRender() {
+  if (isSales()) { $('tpList').innerHTML = trips.map(t => `<div style="border-bottom:1px solid var(--line);padding:10px 0"><b>${esc(t.name)}</b> <span class="note">· ${bundles.filter(b => b.tripId === t.id).length} bundles</span></div>`).join('') || '<p class="note">No trips yet.</p>'; return; }
   $('tpList').innerHTML = trips.length ? trips.map(t => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:10px 0">
    <div><b>${esc(t.name)}</b><div class="note">${esc(t.cur)}${t.cur === 'USD' ? '' : ` · 1 ${esc(t.cur)} = $${esc(fmtRate(t.rate) || '?')} · ${autoRate(t) ? 'auto-updated' + (meta.fx ? ' ' + esc(fxWhen()) : '') : 'fixed rate'}`} · ${esc(t.dim)} · ${esc(PM[t.pmode] || '')}</div></div>
    <button data-et="${esc(t.id)}">Edit</button></div>`).join('') : '<p class="note">No trips yet. "Day-to-day" (USD, inches, per sq ft) is always there.</p>';
@@ -332,6 +338,13 @@ async function saveTrip() {
 function compare() {
   const list = bundles.filter(b => cmp.has(b.id)), cs = list.map(calc);
   const row = (l, f) => `<tr><th>${l}</th>${list.map((b, i) => `<td>${f(b, cs[i])}</td>`).join('')}</tr>`;
+  if (isSales()) {
+    $('cpBody').innerHTML = `<table><tbody>${row('Photo', b => b.photos?.[0] ? imgTag(b.photos[0], `alt="" data-big="${esc(b.photos[0])}"`) : '—')}
+     ${row('Material', b => `<b>${esc(b.material)}</b>`)}${row('Finish', b => esc([b.thick, b.finish].filter(Boolean).join(' · ')) || '—')}
+     ${row('Slabs × size', b => `${esc(b.slabs || '?')} slabs<br>${sizeLine(b) || '—'}`)}${row('Sq ft', (b, c) => fmt(c.sqft))}
+     ${row('Notes', b => esc(b.notes) || '—')}${row('Decision', b => `<span class="pill s-${esc(b.status)}">${esc(ST[b.status])}</span>`)}</tbody></table>`;
+    hydrate($('cpBody')); $('cp').classList.add('on'); return;
+  }
   $('cpBody').innerHTML = `<table><tbody>${row('Photo', b => b.photos?.[0] ? imgTag(b.photos[0], `alt="" data-big="${esc(b.photos[0])}"`) : '—')}
    ${row('Material', b => `<b>${esc(b.material)}</b>`)}${row('Supplier', b => esc(b.supplier))}${row('Bundle #', b => esc(b.bundle))}
    ${row('Type · finish', b => esc([b.type, b.thick, b.finish].filter(Boolean).join(' · ')))}
@@ -462,6 +475,7 @@ async function syncSnapshot(ctx) {
 /* ---------- view-only: read the shared notebook ---------- */
 let pulling = false;
 async function pullNotebook() {
+  if (isSales()) return pullSales();
   if (pulling || !Drive.configured() || !navigator.onLine || !Drive.token()) { setSync(); return; }
   pulling = true; lastErr = ''; setSync();
   const m = meta.mode;
@@ -473,16 +487,9 @@ async function pullNotebook() {
       m.owner = o?.displayName || o?.emailAddress || 'the owner';
       if (f.modifiedTime !== m.modified) {
         const data = JSON.parse(await (await Drive.download(f.id)).text());
-        await DB.clear('bundles'); await DB.clear('trips');
-        for (const b of data.bundles || []) await DB.put('bundles', b);
-        for (const t of data.trips || []) await DB.put('trips', t);
-        bundles = data.bundles || []; trips = (data.trips || []).sort(byCreated);
-        Object.assign(m, { photos: data.photos || {}, sheets: data.sheets || {}, today: data.today, root: data.root, modified: f.modifiedTime, updated: data.updated });
+        await applyNotebook(data);
+        Object.assign(m, { sheets: data.sheets || {}, today: data.today, root: data.root, modified: f.modifiedTime });
         if (data.fx) { meta.fx = { id: 'fx', ...data.fx, at: Date.now() }; await DB.put('meta', meta.fx); }
-        // drop cached photos that are no longer in the notebook
-        const keep = new Set(bundles.flatMap(b => b.photos || []));
-        for (const k of await DB.keys('photos')) if (!keep.has(k)) { await DB.del('photos', k); const u = urls.get(k); if (u) { URL.revokeObjectURL(u); urls.delete(k); } }
-        for (const id of [...cmp]) if (!bundles.some(b => b.id === id)) cmp.delete(id);
       }
       m.pulled = Date.now();
     }
@@ -493,6 +500,108 @@ async function pullNotebook() {
     pulling = false; render(); setSync();
     if ($('tp').classList.contains('on')) tpRender();
   }
+}
+
+// Replace this phone's copy with a downloaded notebook, dropping cached photos it no longer has.
+async function applyNotebook(data) {
+  await DB.clear('bundles'); await DB.clear('trips');
+  for (const b of data.bundles || []) await DB.put('bundles', b);
+  for (const t of data.trips || []) await DB.put('trips', t);
+  bundles = data.bundles || []; trips = (data.trips || []).sort(byCreated);
+  Object.assign(meta.mode, { photos: data.photos || {}, updated: data.updated });
+  const keep = new Set(bundles.flatMap(b => b.photos || []));
+  for (const k of await DB.keys('photos')) if (!keep.has(k)) { await DB.del('photos', k); const u = urls.get(k); if (u) { URL.revokeObjectURL(u); urls.delete(k); } }
+  for (const id of [...cmp]) if (!bundles.some(b => b.id === id)) cmp.delete(id);
+}
+
+/* ---------- sales view: passcode, no Google account ----------
+   The owner's Google Apps Script (sales-view.gs) reads the notebook from their Drive and sends only
+   Shortlist / Buy / Purchased bundles, without prices, suppliers or yards. */
+const salesUrl = () => (window.BB_CONFIG || {}).salesUrl || '';
+const SALES_ERR = {
+  code: 'That passcode didn’t work.', locked: 'Too many wrong passcodes. Try again in 15 minutes.',
+  setup: 'The sales view isn’t finished being set up (no passcode set).', missing: 'The notebook hasn’t been synced to Google Drive yet.', nophoto: 'Photo not available.',
+};
+async function salesCall(body, code = meta.mode.code) {
+  let r;
+  // A plain-text body keeps this a "simple" request, so the browser doesn't need a CORS preflight.
+  try { r = await fetch(salesUrl(), { method: 'POST', body: JSON.stringify({ ...body, code }) }); }
+  catch { throw Object.assign(new Error('No connection'), { code: 'offline' }); }
+  if (!r.ok) throw new Error('Server error ' + r.status);
+  const j = await r.json().catch(() => { throw new Error('Unexpected reply from the sales view'); });
+  if (j.error) throw Object.assign(new Error(SALES_ERR[j.error] || j.error), { code: j.error });
+  return j;
+}
+// Photos come as base64. At most 3 at a time, which keeps well inside Apps Script's limits.
+let salesBusy = 0; const salesWait = [];
+async function salesPhoto(id) {
+  if (salesBusy >= 3) await new Promise(res => salesWait.push(res));
+  salesBusy++;
+  try {
+    const j = await salesCall({ a: 'photo', id });
+    const bin = atob(j.b64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([u8], { type: j.type || 'image/jpeg' });
+  } finally { salesBusy--; salesWait.shift()?.(); }
+}
+async function pullSales() {
+  if (pulling || !navigator.onLine || !salesUrl()) { setSync(); return; }
+  pulling = true; lastErr = ''; setSync();
+  const m = meta.mode;
+  try {
+    const data = await salesCall({ a: 'data' });
+    m.badCode = false;
+    if (data.updated !== m.updated || !bundles.length) await applyNotebook(data);
+    m.pulled = Date.now();
+    await DB.put('meta', m);
+  } catch (e) {
+    if (e.code === 'code') { m.badCode = true; await DB.put('meta', m); }
+    lastErr = e.code === 'offline' ? '' : e.message;
+  } finally {
+    pulling = false; render(); setSync();
+    if ($('tp').classList.contains('on')) tpRender();
+  }
+}
+// Cards for the sales view: photo, material, finish, size, notes and the decision. No prices.
+function renderSales(v) {
+  const n = s => v.filter(b => b.status === s).length;
+  const sq = v.reduce((a, b) => a + calc(b).sqft, 0);
+  $('stats').innerHTML = `<div><b>${v.length}</b><span>bundles shown</span></div><div><b>${n('buy')}</b><span>to buy</span></div>
+    <div><b>${n('purchased')}</b><span>purchased</span></div><div><b>${fmt(sq)}</b><span>sq ft shown</span></div>`;
+  $('grid').innerHTML = v.map(b => {
+    const c = calc(b), ph = (b.photos || [])[0], k = (b.photos || []).length;
+    return `<article class="card" data-id="${esc(b.id)}" tabindex="0">
+    <div class="ph">${ph ? imgTag(ph, 'alt="" loading="lazy"') : 'No photo yet'}</div>
+    <button class="cmp" data-cmp="${esc(b.id)}" aria-pressed="${cmp.has(b.id)}" aria-label="Add to compare">${cmp.has(b.id) ? '✓' : '⇆'}</button>
+    <div class="tagstrip"><span>${esc(tripOf(b.tripId).name)}</span><span>${esc(b.slabs || '?')} slabs</span></div>
+    <div class="bd"><div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><h3>${esc(b.material || 'Unnamed')}</h3><span class="pill s-${esc(b.status)}">${esc(ST[b.status] || '')}</span></div>
+    <div class="meta">${esc([b.thick, b.finish].filter(Boolean).join(' · '))}</div>
+    ${sizeLine(b) ? `<div class="meta">${sizeLine(b)}</div>` : ''}
+    <div class="nums"><span><b>${fmt(c.sqft)}</b> sq ft${c.m2 && b.dim === 'cm' ? ` <span class="meta">(${c.m2.toFixed(1)} m²)</span>` : ''}</span><span class="meta">${k} photo${k === 1 ? '' : 's'}</span></div>
+    ${b.notes ? `<div class="meta" style="white-space:pre-line">${esc(b.notes.length > 160 ? b.notes.slice(0, 160) + '…' : b.notes)}</div>` : ''}</div></article>`;
+  }).join('');
+  hydrate($('grid'));
+  const e = $('empty'); e.style.display = v.length ? 'none' : 'block';
+  e.innerHTML = bundles.length ? 'No bundles match these filters.' : 'Nothing to show yet. Bundles appear here once they’re marked Shortlist, Buy or Purchased.';
+  $('cmpBar').style.display = cmp.size ? 'flex' : 'none'; $('cmpGo').textContent = `Compare ${cmp.size} bundle${cmp.size === 1 ? '' : 's'}`;
+}
+async function becomeSales(code) {
+  if (bundles.length) return toast('This phone already has its own bundles.');
+  code = code.trim(); if (!code) return toast('Enter the passcode.');
+  let data;
+  try { data = await salesCall({ a: 'data' }, code); }
+  catch (e) { return toast(e.code === 'offline' ? 'You need a connection to start.' : e.message); }
+  for (const s of ['queue', 'trips', 'photos']) await DB.clear(s);
+  queue = []; Drive.disconnect();
+  meta.mode = { id: 'mode', role: 'sales', code, pulled: Date.now() };
+  await applyNotebook(data); await DB.put('meta', meta.mode);
+  location.reload();
+}
+async function changeSalesCode(code) {
+  code = code.trim(); if (!code) return toast('Enter the passcode.');
+  try { await salesCall({ a: 'data' }, code); } catch (e) { return toast(e.code === 'offline' ? 'You need a connection.' : e.message); }
+  meta.mode.code = code; meta.mode.badCode = false; meta.mode.updated = null; await DB.put('meta', meta.mode);
+  toast('Passcode updated'); pullSales();
 }
 
 // The shared data file: every trip and bundle, plus where each photo and sheet is in Drive.
@@ -561,6 +670,17 @@ const jobLabel = j => j.kind === 'photo' ? 'Photo for ' + (bundles.find(b => b.i
 function setSync() {
   const { n, text: waiting } = waitCounts();
   let s, lbl, dot;
+  if (isSales()) {
+    const m = meta.mode, when = m.pulled ? ` · updated ${ago(m.pulled)}` : '';
+    lbl = 'Shared';
+    if (pulling) { s = 'Getting the latest…'; dot = 'wait'; }
+    else if (m.badCode) { s = 'The passcode has changed. Tap Passcode to enter the new one.' + (bundles.length ? ' Showing the last copy.' : ''); lbl = 'Passcode'; dot = 'bad'; }
+    else if (!navigator.onLine) { s = `Offline. Showing the last copy${when}.`; dot = 'wait'; }
+    else { s = `Bundles planned for purchase${when}.` + (lastErr ? ' Last try failed: ' + lastErr : ''); dot = lastErr ? 'bad' : 'ok'; }
+    $('status').textContent = s; $('driveLbl').textContent = lbl; $('driveDot').className = 'dot ' + dot;
+    if ($('dv').classList.contains('on')) dvRender();
+    return;
+  }
   if (isViewer()) {
     const m = meta.mode, who = esc(m.owner || 'the owner'), when = m.pulled ? ` from ${ago(m.pulled)}` : '';
     lbl = 'Shared';
@@ -625,7 +745,30 @@ async function leaveViewer() {
   Drive.disconnect(); location.reload();
 }
 
+function dvRenderSales() {
+  const m = meta.mode;
+  $('dvT').textContent = 'Shared';
+  $('dvBody').innerHTML = `
+   <p class="sub">${esc($('status').textContent)}</p>
+   <div class="acts" style="margin-top:14px">
+     <button class="pri" id="dvGo" ${navigator.onLine ? '' : 'disabled'}>Get latest</button>
+     <button id="dvLeave" class="danger">Stop viewing</button>
+   </div>
+   ${m.badCode ? `<h3 style="margin-top:16px">New passcode</h3><div style="display:flex;gap:8px"><input id="dvCode" type="password" autocomplete="off" placeholder="Passcode" style="flex:1"><button class="pri" id="dvCodeGo">Use it</button></div>` : ''}
+   <dl class="kv">
+     <dt>Showing</dt><dd>Shortlist, Buy and Purchased bundles</dd>
+     <dt>Last updated</dt><dd>${m.updated ? esc(new Date(m.updated).toLocaleString()) : '—'}</dd>
+     <dt>On this phone</dt><dd>${bundles.length} bundles, saved for offline viewing</dd>
+   </dl>
+   <p class="note">View only. It gets the latest whenever it opens online, and every few minutes while open.</p>`;
+  $('dvGo').onclick = () => pullSales();
+  const cg = $('dvCodeGo'); if (cg) cg.onclick = () => changeSalesCode($('dvCode').value);
+  $('dvLeave').onclick = () => confirmDel('Stop viewing?', 'The copy on this phone is removed. You can view it again with the passcode.', leaveViewer);
+}
+
 async function dvRender() {
+  $('dvT').textContent = 'Google Drive';
+  if (isSales()) return dvRenderSales();
   if (isViewer()) return dvRenderViewer();
   const conf = Drive.configured(), tok = !!Drive.token(), on = navigator.onLine;
   const fails = queue.filter(j => j.tries && j.err);
@@ -668,7 +811,10 @@ async function dvRender() {
      <li>On their phone, they install this app, tap <b>Drive</b> then <b>View a shared notebook</b>, and sign in.</li>
    </ol>
    <p class="note">They see your bundles and photos, view only, updated each time your phone syncs.</p>
-   ${bundles.length ? '' : '<button id="dvView" style="margin-top:8px">View a shared notebook</button>'}`;
+   ${bundles.length ? '' : `<button id="dvView" style="margin-top:8px">View a shared notebook</button>
+   ${salesUrl() ? `<h3 style="margin-top:16px">Have a passcode?</h3><p class="note">Sales view: no Google account needed.</p>
+   <div style="display:flex;gap:8px"><input id="dvCode" type="password" autocomplete="off" placeholder="Passcode" style="flex:1"><button class="pri" id="dvCodeGo">View</button></div>` : ''}`}`;
+  const cg = $('dvCodeGo'); if (cg) cg.onclick = () => becomeSales($('dvCode').value);
   const vw = $('dvView'); if (vw) vw.onclick = () => conf ? becomeViewer() : toast('Google sign-in isn’t set up in this copy of the app.');
   const go = $('dvGo'); if (go) go.onclick = () => tok ? runSync() : Drive.connect();
   $('dvBody').querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Sheet link copied'); } catch { toast('Copy was blocked by the browser.'); } });
@@ -792,6 +938,12 @@ if ('serviceWorker' in navigator) {
     for (const m of all) { if (m.id.startsWith('b:')) syncMeta.set(m.id.slice(2), m); else meta[m.id] = m; }
     meta.sheets.byDay ||= {}; meta.sheets.trips ||= {};
     document.body.classList.toggle('viewer', isViewer());
+    document.body.classList.toggle('sales', isSales());
+    if (isSales()) {
+      for (const o of [...$('sort').options]) if (o.value === 'cheap' || o.value === 'total' || o.value === 'quality') o.remove();
+      for (const o of [...$('fStatus').options]) if (o.value && !['shortlist', 'buy', 'purchased'].includes(o.value)) o.remove();
+      $('q').placeholder = 'Search material, notes';
+    }
     if (!isViewer()) {
       // Older versions queued one 'sheet' job; replace it with the per-trip jobs below.
       if (queue.some(j => j.kind === 'sheet')) { await dropJob('sheet'); await enqueueSnapshot(); }
