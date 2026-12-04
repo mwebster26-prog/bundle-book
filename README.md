@@ -157,6 +157,7 @@ A sales team can view the bundles you plan to buy without any Google account. Th
 - **To cut off access,** change `PASSCODE` in Script Properties. It takes effect straight away, with no redeploy. Phones with the old passcode stop updating, and show the copy they already have until someone enters the new one.
 - After 30 wrong passcodes in 15 minutes, the script refuses all requests for 15 minutes.
 - If you edit `sales-view.gs` later, use **Deploy › Manage deployments › Edit › Version: New version**, so the URL stays the same.
+- **If the right passcode gives an error** (or “Couldn’t reach the sales view”), open the script, pick **authorize** in the function menu at the top, click **Run** and allow access. That gives the script permission to read your Drive. The phone's message now also includes Google's own error text.
 
 ## Deploying changes
 

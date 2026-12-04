@@ -28,6 +28,19 @@ function doGet() {
 // The app sends {code, a: 'data'} or {code, a: 'photo', id} as a plain-text POST body,
 // so the passcode never appears in a URL.
 function doPost(e) {
+  // Any failure comes back as JSON. An uncaught error would make Google send an HTML error page,
+  // which the phone can't read, so it would look like there's no connection.
+  try { return answer(e); }
+  catch (err) { console.error(err); return json({ error: 'server', detail: String(err && err.message || err) }); }
+}
+
+// Run this once from the editor (select "authorize", then Run) if phones say the script can't read Drive.
+function authorize() {
+  DriveApp.getFilesByName(DATA_NAME).hasNext();
+  CacheService.getScriptCache().get('fails');
+}
+
+function answer(e) {
   let p = {};
   try { p = JSON.parse((e.postData && e.postData.contents) || '{}'); } catch (err) {}
   const cache = CacheService.getScriptCache();
@@ -57,7 +70,8 @@ function salesData(cache) {
   const it = DriveApp.getFilesByName(DATA_NAME);
   while (it.hasNext()) {
     const f = it.next();
-    if (f.isTrashed() || f.getOwner().getEmail() !== Session.getEffectiveUser().getEmail()) continue;
+    const owner = f.getOwner();
+    if (f.isTrashed() || !owner || owner.getEmail() !== Session.getEffectiveUser().getEmail()) continue;
     if (!newest || f.getLastUpdated() > newest.getLastUpdated()) newest = f;
   }
   if (!newest) return null;

@@ -521,7 +521,14 @@ const salesUrl = () => (window.BB_CONFIG || {}).salesUrl || '';
 const SALES_ERR = {
   code: 'That passcode didn’t work.', locked: 'Too many wrong passcodes. Try again in 15 minutes.',
   setup: 'The sales view isn’t finished being set up (no passcode set).', missing: 'The notebook hasn’t been synced to Google Drive yet.', nophoto: 'Photo not available.',
+  server: 'The sales view hit a problem on Google’s side',
 };
+// fetch() fails the same way for "no signal" and for a reply the browser can't read (Apps Script
+// sends an HTML error page with no CORS header when it crashes), so tell those apart by navigator.onLine.
+const salesOffline = e => e.code === 'offline' && !navigator.onLine;
+const salesFail = e => e.code === 'offline'
+  ? (navigator.onLine ? 'Couldn’t reach the sales view. Check the passcode with whoever gave it to you, or try again in a minute.' : 'You need a connection to start.')
+  : e.message;
 async function salesCall(body, code = meta.mode.code) {
   let r;
   // A plain-text body keeps this a "simple" request, so the browser doesn't need a CORS preflight.
@@ -529,7 +536,7 @@ async function salesCall(body, code = meta.mode.code) {
   catch { throw Object.assign(new Error('No connection'), { code: 'offline' }); }
   if (!r.ok) throw new Error('Server error ' + r.status);
   const j = await r.json().catch(() => { throw new Error('Unexpected reply from the sales view'); });
-  if (j.error) throw Object.assign(new Error(SALES_ERR[j.error] || j.error), { code: j.error });
+  if (j.error) throw Object.assign(new Error((SALES_ERR[j.error] || j.error) + (j.detail ? ': ' + j.detail : '')), { code: j.error });
   return j;
 }
 // Photos come as base64. At most 3 at a time, which keeps well inside Apps Script's limits.
@@ -556,7 +563,7 @@ async function pullSales() {
     await DB.put('meta', m);
   } catch (e) {
     if (e.code === 'code') { m.badCode = true; await DB.put('meta', m); }
-    lastErr = e.code === 'offline' ? '' : e.message;
+    lastErr = salesOffline(e) ? '' : salesFail(e);
   } finally {
     pulling = false; render(); setSync();
     if ($('tp').classList.contains('on')) tpRender();
@@ -590,7 +597,7 @@ async function becomeSales(code) {
   code = code.trim(); if (!code) return toast('Enter the passcode.');
   let data;
   try { data = await salesCall({ a: 'data' }, code); }
-  catch (e) { return toast(e.code === 'offline' ? 'You need a connection to start.' : e.message); }
+  catch (e) { return toast(salesFail(e)); }
   for (const s of ['queue', 'trips', 'photos']) await DB.clear(s);
   queue = []; Drive.disconnect();
   meta.mode = { id: 'mode', role: 'sales', code, pulled: Date.now() };
@@ -599,7 +606,7 @@ async function becomeSales(code) {
 }
 async function changeSalesCode(code) {
   code = code.trim(); if (!code) return toast('Enter the passcode.');
-  try { await salesCall({ a: 'data' }, code); } catch (e) { return toast(e.code === 'offline' ? 'You need a connection.' : e.message); }
+  try { await salesCall({ a: 'data' }, code); } catch (e) { return toast(salesFail(e)); }
   meta.mode.code = code; meta.mode.badCode = false; meta.mode.updated = null; await DB.put('meta', meta.mode);
   toast('Passcode updated'); pullSales();
 }
